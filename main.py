@@ -21,8 +21,12 @@ def connect(host: str, username: str, password: str) -> SSHClient:
     return client
 
 
-def execute_command(client: SSHClient, command: str) -> tuple[str, str, int]:
-    _, stdout, stderr = client.exec_command(command)
+def execute_command(client: SSHClient, command: str, sudo_password: str | None = None) -> tuple[str, str, int]:
+    stdin, stdout, stderr = client.exec_command(command)
+    if sudo_password:
+        stdin.write(sudo_password + '\n')
+        stdin.flush()
+
     return (
         stdout.read().decode(),
         stderr.read().decode(),
@@ -30,7 +34,7 @@ def execute_command(client: SSHClient, command: str) -> tuple[str, str, int]:
     )
 
 
-def upload_file(client: SSHClient, local_path: str | Path, remote_path: str | PurePosixPath) -> None:
+def upload_file(client: SSHClient, local_path: str | Path, remote_path: str | PurePosixPath) -> int:
     with client.open_sftp() as sftp: return sftp.put(str(local_path), str(remote_path)).st_size
 
 
@@ -60,7 +64,7 @@ def main() -> None:
     except AuthenticationException:
         print('Password is wrong, please try again', file=sys.stderr)
         sys.exit(1)
-    
+
     except OSError as e:
         print(f'Could not connect to {args.host}: {e}', file=sys.stderr)
         sys.exit(1)
@@ -83,7 +87,12 @@ def main() -> None:
             print(f"'{remote_path}' » '{local_path}' ({size(n)})")
 
         if args.command:
-            stdout, stderr, code = execute_command(client, args.command)
+            command = args.command
+            use_sudo = command.startswith('sudo')
+            if use_sudo and ' -S' not in command:
+                command = 'sudo -S -p \'\' ' + command.removeprefix('sudo ')
+            
+            stdout, stderr, code = execute_command(client, command, password if use_sudo else None)
             print(stdout, end='')
             print(stderr, end='', file=sys.stderr)
             sys.exit(code)
