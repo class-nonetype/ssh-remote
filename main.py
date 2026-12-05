@@ -1,11 +1,21 @@
 from argparse import ArgumentParser
-from paramiko import AuthenticationException, SSHClient, AutoAddPolicy
+from paramiko import AuthenticationException, BadHostKeyException, SSHClient, AutoAddPolicy
 from pathlib import Path, PurePosixPath
-import sys
 from getpass import getpass
+
+import sys
+
+
+def size(n: float) -> str:
+    for unit in ('B', 'KB', 'MB', 'GB'):
+        if n < 1024: return f'{n:.1f} {unit}'
+        n /= 1024
+    return f'{n:.1f} TB'
+
 
 def connect(host: str, username: str, password: str) -> SSHClient:
     client = SSHClient()
+    client.load_system_host_keys()
     client.set_missing_host_key_policy(AutoAddPolicy())
     client.connect(host, username=username, password=password)
     return client
@@ -21,11 +31,12 @@ def execute_command(client: SSHClient, command: str) -> tuple[str, str, int]:
 
 
 def upload_file(client: SSHClient, local_path: str | Path, remote_path: str | PurePosixPath) -> None:
-    with client.open_sftp() as sftp: sftp.put(str(local_path), str(remote_path))
+    with client.open_sftp() as sftp: return sftp.put(str(local_path), str(remote_path)).st_size
 
 
-def download_file(client: SSHClient, remote_path: str | PurePosixPath, local_path: str | Path) -> None:
+def download_file(client: SSHClient, remote_path: str | PurePosixPath, local_path: str | Path) -> int:
     with client.open_sftp() as sftp: sftp.get(str(remote_path), str(local_path))
+    return Path(local_path).stat().st_size
 
 
 def main() -> None:
@@ -37,31 +48,39 @@ def main() -> None:
     parser.add_argument('-df', '--download-file', required=False, nargs=2, metavar=('local', 'remote'))
 
     args = parser.parse_args()
+    if not (args.command or args.upload_file or args.download_file):
+        parser.error('use -c, -uf or -df')
     
-    password = getpass(f'password for {args.username}: ', echo_char='*')
+    password = getpass(f'Password for {args.username}: ', echo_char='*')
     
     
     try:
         client = connect(args.host, args.username, password)
+    
     except AuthenticationException:
         print('Password is wrong, please try again', file=sys.stderr)
         sys.exit(1)
+    
     except OSError as e:
         print(f'Could not connect to {args.host}: {e}', file=sys.stderr)
         sys.exit(1)
     
+    except BadHostKeyException:
+        print(f'Host key for {args.host} changed. Check ~/.ssh/known_hosts', file=sys.stderr)
+        sys.exit(1)
+
     
     with client:
         
         if args.upload_file:
             local_path, remote_path = args.upload_file
-            upload_file(client, local_path, remote_path)
-            print(f'{local_path} » {remote_path}')
+            n = upload_file(client, local_path, remote_path)
+            print(f"'{local_path}' » '{remote_path}' ({size(n)})")
 
         if args.download_file:
             local_path, remote_path = args.download_file
-            download_file(client, remote_path, local_path)
-            print(f'{remote_path} » {local_path}')
+            n = download_file(client, remote_path, local_path)
+            print(f"'{remote_path}' » '{local_path}' ({size(n)})")
 
         if args.command:
             stdout, stderr, code = execute_command(client, args.command)
