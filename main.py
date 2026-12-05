@@ -3,9 +3,6 @@ from paramiko import SSHClient, AutoAddPolicy
 from pathlib import Path, PurePosixPath
 import sys
 
-# uv run .\src\scripts\remote.py -h 192.168.100.166 -u nonetype -p nonetype -c "docker ps"
-# ssh nonetype@192.168.100.166
-
 def connect(host: str, username: str, password: str) -> SSHClient:
     client = SSHClient()
     client.set_missing_host_key_policy(AutoAddPolicy())
